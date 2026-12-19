@@ -1,0 +1,7 @@
+# Go build artifacts
+**/dist/
+
+/ops/rtremote-cmd/rtremote-cmd
+/ops/rtremote-cmd/rtremote-cmd.exe
+/ops/rtremote-cmd/coverage.out
+/ops/rtremote-cmd/*.test

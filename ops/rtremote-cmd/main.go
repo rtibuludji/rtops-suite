@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
 	"flag"
 	"fmt"
+	"log"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"retlinx/ops/rtremote-cmd/internal/client"
+	"retlinx/ops/rtremote-cmd/internal/output"
 )
 
 var (
@@ -80,9 +87,18 @@ func main() {
 	concurrency := flag.Int("concurrency", 10, "Max concurrent hosts")
 	timeout := flag.Duration("timeout", 60*time.Second, "Per-host execution timeout")
 
+	scriptFile := flag.String("script", "", "script file (autmatically add .sh or .ps1)")
+	outputFile := flag.String("output", "output.csv", "Path to output csv file")
+
 	flag.Parse()
 	if (*servers == "" && *server == "") || (*servers != "" && *server != "") {
 		fmt.Fprintln(os.Stderr, "Error: specify exactly one of -servers or -server")
+		flag.Usage()
+		os.Exit(1)
+	}
+
+	if *scriptFile == "" {
+		fmt.Fprintln(os.Stderr, "Error: specify script file for run in remote")
 		flag.Usage()
 		os.Exit(1)
 	}
@@ -147,4 +163,70 @@ func main() {
 		}
 	}
 
+	csvOut, err := output.NewSafeCSVWriter(*outputFile)
+	if err != nil {
+		log.Fatalf("Failed to create output file: %v", err)
+	}
+	defer csvOut.Close()
+
+	sem := make(chan struct{}, *concurrency)
+	var wg sync.WaitGroup
+
+	for _, t := range targets {
+		wg.Add(1)
+		go func(target Target) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+			defer cancel()
+
+			var runner client.ScriptRunner
+			var script []byte
+			var connErr error
+
+			switch target.Protocol {
+			case "ssh":
+				script = []byte(*scriptFile + ".sh")
+				runner, connErr = client.NewSSHScriptRunner(target.IP, 22, *sshUser, *sshPass, *sshKey)
+			case "winrm":
+				script = []byte(*scriptFile + ".ps1")
+				port := 5985
+				if *winRmHTTPS {
+					port = 5986
+				}
+				runner, connErr = client.NewWinRMScriptRunner(target.IP, port, *winRmHTTPS, *winRmUser, *winRmPass)
+			default:
+				_ = csvOut.WriteRow([]string{target.IP, target.Protocol, "-1", "", "unsupported Protocol"})
+				return
+			}
+
+			if connErr != nil {
+				_ = csvOut.WriteRow([]string{target.IP, target.Protocol, "-1", "", connErr.Error()})
+				return
+			}
+			defer runner.Close()
+
+			stdout, stderr, exitCode, runErr := runner.RunScript(ctx, script)
+			if runErr != nil && stderr == "" {
+				stderr = runErr.Error()
+			}
+
+			// Strip trailing newlines so clean single-line outputs stay flat
+			stdout = strings.TrimSpace(stdout)
+			stderr = strings.TrimSpace(stderr)
+
+			_ = csvOut.WriteRow([]string{
+				target.IP,
+				target.Protocol,
+				strconv.Itoa(exitCode),
+				stdout,
+				stderr,
+			})
+		}(t)
+	}
+
+	wg.Wait()
+	fmt.Printf("Done. Results written to %s\n", *outputFile)
 }
