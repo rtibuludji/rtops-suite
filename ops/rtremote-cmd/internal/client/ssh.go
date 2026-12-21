@@ -28,7 +28,17 @@ func NewSSHScriptRunner(host string, port int, user, pass, keyPath string) (*SSH
 		authMethods = append(authMethods, ssh.PublicKeys(signer))
 	}
 	if pass != "" {
-		authMethods = append(authMethods, ssh.Password(pass))
+		authMethods = append(authMethods,
+			ssh.Password(pass),
+			ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) (answers []string, err error) {
+				answers = make([]string, len(questions))
+				for i := range questions {
+					answers[i] = pass
+				}
+
+				return answers, nil
+			}),
+		)
 	}
 
 	config := &ssh.ClientConfig{

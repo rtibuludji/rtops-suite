@@ -3,10 +3,11 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
+	"io"
+	"strings"
+	"sync"
 	"time"
-	"unicode/utf16"
 
 	"github.com/masterzen/winrm"
 )
@@ -17,7 +18,21 @@ type WinRMScriptRunner struct {
 
 func NewWinRMScriptRunner(host string, port int, useHTTPS bool, user, pass string) (*WinRMScriptRunner, error) {
 	endpoint := winrm.NewEndpoint(host, port, useHTTPS, true, nil, nil, nil, 15*time.Second)
-	client, err := winrm.NewClient(endpoint, user, pass)
+
+	params := *winrm.DefaultParameters
+	if useHTTPS {
+		// HTTPS already encrypts the transport; standard ClientNTLM works over TLS
+		params.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
+	} else {
+		// HTTP (5985) needs NTLM message encryption unless AllowUnencrypted=true on Windows
+		enc, err := winrm.NewEncryption("ntlm")
+		if err != nil {
+			return nil, err
+		}
+		params.TransportDecorator = func() winrm.Transporter { return enc }
+	}
+
+	client, err := winrm.NewClientWithParameters(endpoint, user, pass, &params)
 	if err != nil {
 		return nil, err
 	}
@@ -25,22 +40,84 @@ func NewWinRMScriptRunner(host string, port int, useHTTPS bool, user, pass strin
 }
 
 func (w *WinRMScriptRunner) RunScript(ctx context.Context, scriptContent []byte) (string, string, int, error) {
-	encoded := encodePowerShell(string(scriptContent))
-	psCmd := fmt.Sprintf("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand %s", encoded)
+	clean := bytes.TrimPrefix(scriptContent, []byte{0xEF, 0xBB, 0xBF})
+	clean = bytes.ReplaceAll(clean, []byte("\r\n"), []byte("\n"))
+	clean = bytes.ReplaceAll(clean, []byte("\n"), []byte("\r\n"))
+
+	fullScript := append([]byte("$ProgressPreference = 'SilentlyContinue'\r\n"), clean...)
+	remoteName := fmt.Sprintf("rtremote_%d.ps1", time.Now().UnixNano())
+
+	// 1. Stream the script directly into %TEMP%\rtremote_<id>.ps1 via stdin (no CLI length limit).
+	uploadCmd := fmt.Sprintf(
+		`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$in = [Console]::In.ReadToEnd(); [IO.File]::WriteAllText((Join-Path $env:TEMP '%s'), $in, [Text.Encoding]::UTF8)"`,
+		remoteName,
+	)
+	upOut, upErr, upCode, err := w.runWithStdin(ctx, uploadCmd, bytes.NewReader(fullScript))
+	if err != nil {
+		return upOut, upErr, upCode, fmt.Errorf("failed uploading script via stdin: %w", err)
+	}
+	if upCode != 0 {
+		return upOut, upErr, upCode, fmt.Errorf("stdin upload exited with %d: %s", upCode, strings.TrimSpace(upErr))
+	}
+
+	// 2. Execute the uploaded .ps1 file and always remove it.
+	execCmd := fmt.Sprintf(
+		`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$p = Join-Path $env:TEMP '%s'; try { & $p } finally { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }"`,
+		remoteName,
+	)
+	return w.runWithStdin(ctx, execCmd, nil)
+}
+
+func (w *WinRMScriptRunner) runWithStdin(ctx context.Context, command string, stdin io.Reader) (string, string, int, error) {
+	shell, err := w.client.CreateShell()
+	if err != nil {
+		return "", "", -1, err
+	}
+	defer func() { _ = shell.Close() }()
+
+	cmd, err := shell.ExecuteWithContext(ctx, command)
+	if err != nil {
+		return "", "", -1, err
+	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
-	exitCode, err := w.client.RunWithContext(ctx, psCmd, &stdoutBuf, &stderrBuf)
-	return stdoutBuf.String(), stderrBuf.String(), exitCode, err
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(&stdoutBuf, cmd.Stdout)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(&stderrBuf, cmd.Stderr)
+	}()
+
+	var writeErr error
+	if stdin != nil {
+		_, writeErr = io.Copy(cmd.Stdin, stdin)
+	}
+	_ = cmd.Stdin.Close()
+
+	done := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-ctx.Done():
+		_ = cmd.Close()
+		wg.Wait()
+		return stdoutBuf.String(), stderrBuf.String(), -1, ctx.Err()
+	case <-done:
+		wg.Wait()
+	}
+
+	if writeErr != nil {
+		return stdoutBuf.String(), stderrBuf.String(), cmd.ExitCode(), writeErr
+	}
+	return stdoutBuf.String(), stderrBuf.String(), cmd.ExitCode(), nil
 }
 
 func (w *WinRMScriptRunner) Close() error { return nil }
-
-func encodePowerShell(script string) string {
-	runes := utf16.Encode([]rune(script))
-	b := make([]byte, len(runes)*2)
-	for i, r := range runes {
-		b[i*2] = byte(r)
-		b[i*2+1] = byte(r >> 8)
-	}
-	return base64.StdEncoding.EncodeToString(b)
-}

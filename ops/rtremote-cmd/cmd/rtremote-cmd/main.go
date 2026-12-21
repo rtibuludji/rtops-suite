@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"flag"
@@ -19,8 +20,12 @@ import (
 var (
 	version = "var"
 	commit  = "none"
-	build   = "none"
+	build   = "reditibuludji"
 )
+
+func printVersion() {
+	fmt.Printf("Version: %s Build: %s-%s\n", version, commit, build)
+}
 
 type Target struct {
 	IP       string
@@ -75,13 +80,13 @@ func main() {
 	server := flag.String("server", "", "Single server IP Address")
 
 	sshFlag := flag.Bool("ssh", false, "Using SSH")
-	sshUser := flag.String("ssh-user", os.Getenv("SSH_USER"), "SSH username")
-	sshPass := flag.String("ssh-pass", os.Getenv("SSH_PASS"), "SSH password")
-	sshKey := flag.String("ssh-key", os.Getenv("SSH_PASS"), "SSH private key path")
+	sshUser := flag.String("ssh-user", os.Getenv("RTREMOTE_CMD_SSH_USER"), "SSH username")
+	sshPass := flag.String("ssh-pass", os.Getenv("RTREMOTE_CMD_SSH_PASS"), "SSH password")
+	sshKey := flag.String("ssh-key", os.Getenv("RTREMOTE_CMD_SSH_KEY"), "SSH private key path")
 
 	winRmFlag := flag.Bool("winrm", false, "Using WinRM")
-	winRmUser := flag.String("win-user", os.Getenv("WIN_USER"), "WinRM username")
-	winRmPass := flag.String("win-pass", os.Getenv("WIN_PASS"), "WinRM password")
+	winRmUser := flag.String("win-user", os.Getenv("RTREMOTE_CMD_WIN_USER"), "WinRM username")
+	winRmPass := flag.String("win-pass", os.Getenv("RTREMOTE_CMD_WIN_PASS"), "WinRM password")
 	winRmHTTPS := flag.Bool("win-https", false, "Use HTTPS (5986) for WinRM")
 
 	concurrency := flag.Int("concurrency", 10, "Max concurrent hosts")
@@ -94,12 +99,14 @@ func main() {
 	if (*servers == "" && *server == "") || (*servers != "" && *server != "") {
 		fmt.Fprintln(os.Stderr, "Error: specify exactly one of -servers or -server")
 		flag.Usage()
+		printVersion()
 		os.Exit(1)
 	}
 
 	if *scriptFile == "" {
 		fmt.Fprintln(os.Stderr, "Error: specify script file for run in remote")
 		flag.Usage()
+		printVersion()
 		os.Exit(1)
 	}
 
@@ -111,17 +118,21 @@ func main() {
 		if *sshFlag || *winRmFlag {
 			fmt.Fprintln(os.Stderr, "Error: -ssh and -winrm cannot be used with -servers (OS is read from CSV)")
 			flag.Usage()
+			printVersion()
 			os.Exit(1)
 		}
 		targets, needSSH, needWinRm, err = loadServers(*servers)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: failed to load servers: %v\n", err)
+			flag.Usage()
+			printVersion()
 			os.Exit(1)
 		}
 	} else {
 		if *sshFlag == *winRmFlag {
 			fmt.Fprintln(os.Stderr, "Error: specify exactly one of -ssh or -winrm with -server")
 			flag.Usage()
+			printVersion()
 			os.Exit(1)
 		}
 
@@ -144,10 +155,12 @@ func main() {
 	if needSSH {
 		if strings.TrimSpace(*sshUser) == "" {
 			fmt.Fprintln(os.Stderr, "Error: -ssh-user (or SSH_USER) cannot be empty")
+			printVersion()
 			os.Exit(1)
 		}
 		if *sshPass == "" && *sshKey == "" {
 			fmt.Fprintln(os.Stderr, "Error: -ssh-pass (SSH_PASS) or -ssh-key (SSH_KEY) is required for SSH targets")
+			printVersion()
 			os.Exit(1)
 		}
 	}
@@ -155,10 +168,12 @@ func main() {
 	if needWinRm {
 		if strings.TrimSpace(*winRmUser) == "" {
 			fmt.Fprintln(os.Stderr, "Error: -win-user (or WINRM_USER) cannot be empty")
+			printVersion()
 			os.Exit(1)
 		}
 		if *winRmPass == "" {
 			fmt.Fprintln(os.Stderr, "Error: -win-pass (or WINRM_PASS) is required for WinRM targets")
+			printVersion()
 			os.Exit(1)
 		}
 	}
@@ -172,6 +187,26 @@ func main() {
 	sem := make(chan struct{}, *concurrency)
 	var wg sync.WaitGroup
 
+	var script []byte
+	if needSSH {
+		b, err := os.ReadFile(*scriptFile + ".sh")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to read %s.sh: %v\n", *scriptFile, err)
+			os.Exit(1)
+		}
+		script = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	} else if needWinRm {
+		b, err := os.ReadFile(*scriptFile + ".ps1")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to read %s.ps1: %v\n", *scriptFile, err)
+			os.Exit(1)
+		}
+		script = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	} else {
+		fmt.Fprintf(os.Stderr, "Error: failed to read %s : no support \n", *scriptFile)
+		os.Exit(1)
+	}
+
 	for _, t := range targets {
 		wg.Add(1)
 		go func(target Target) {
@@ -183,15 +218,12 @@ func main() {
 			defer cancel()
 
 			var runner client.ScriptRunner
-			var script []byte
 			var connErr error
 
 			switch target.Protocol {
 			case "ssh":
-				script = []byte(*scriptFile + ".sh")
 				runner, connErr = client.NewSSHScriptRunner(target.IP, 22, *sshUser, *sshPass, *sshKey)
 			case "winrm":
-				script = []byte(*scriptFile + ".ps1")
 				port := 5985
 				if *winRmHTTPS {
 					port = 5986
@@ -229,4 +261,5 @@ func main() {
 
 	wg.Wait()
 	fmt.Printf("Done. Results written to %s\n", *outputFile)
+	printVersion()
 }
