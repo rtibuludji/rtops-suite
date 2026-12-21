@@ -19,24 +19,62 @@ type WinRMScriptRunner struct {
 func NewWinRMScriptRunner(host string, port int, useHTTPS bool, user, pass string) (*WinRMScriptRunner, error) {
 	endpoint := winrm.NewEndpoint(host, port, useHTTPS, true, nil, nil, nil, 15*time.Second)
 
-	params := *winrm.DefaultParameters
 	if useHTTPS {
-		// HTTPS already encrypts the transport; standard ClientNTLM works over TLS
+		params := *winrm.DefaultParameters
 		params.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
-	} else {
-		// HTTP (5985) needs NTLM message encryption unless AllowUnencrypted=true on Windows
-		enc, err := winrm.NewEncryption("ntlm")
+		c, err := winrm.NewClientWithParameters(endpoint, user, pass, &params)
 		if err != nil {
 			return nil, err
 		}
-		params.TransportDecorator = func() winrm.Transporter { return enc }
+		return &WinRMScriptRunner{client: c}, nil
 	}
 
-	client, err := winrm.NewClientWithParameters(endpoint, user, pass, &params)
+	// For HTTP: try NTLM with message encryption first (default on modern Windows)
+	enc, err := winrm.NewEncryption("ntlm")
 	if err != nil {
 		return nil, err
 	}
-	return &WinRMScriptRunner{client: client}, nil
+	encParams := *winrm.DefaultParameters
+	encParams.TransportDecorator = func() winrm.Transporter { return enc }
+	encClient, err := winrm.NewClientWithParameters(endpoint, user, pass, &encParams)
+	if err != nil {
+		return nil, err
+	}
+
+	// Test creating a shell; if it fails (e.g. server requires unencrypted NTLM), fall back to &winrm.ClientNTLM{}
+	sh, testErr := encClient.CreateShell()
+	if testErr == nil {
+		_ = sh.Close()
+		return &WinRMScriptRunner{client: encClient}, nil
+	}
+
+	plainParams := *winrm.DefaultParameters
+	plainParams.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
+	plainClient, err := winrm.NewClientWithParameters(endpoint, user, pass, &plainParams)
+	if err != nil {
+		return nil, err
+	}
+
+	return &WinRMScriptRunner{client: plainClient}, nil
+
+	// params := *winrm.DefaultParameters
+	// if useHTTPS {
+	// 	// HTTPS already encrypts the transport; standard ClientNTLM works over TLS
+	// 	params.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
+	// } else {
+	// 	// HTTP (5985) needs NTLM message encryption unless AllowUnencrypted=true on Windows
+	// 	enc, err := winrm.NewEncryption("ntlm")
+	// 	if err != nil {
+	// 		return nil, err
+	// 	}
+	// 	params.TransportDecorator = func() winrm.Transporter { return enc }
+	// }
+
+	// client, err := winrm.NewClientWithParameters(endpoint, user, pass, &params)
+	// if err != nil {
+	// 	return nil, err
+	// }
+	// return &WinRMScriptRunner{client: client}, nil
 }
 
 func (w *WinRMScriptRunner) RunScript(ctx context.Context, scriptContent []byte) (string, string, int, error) {
