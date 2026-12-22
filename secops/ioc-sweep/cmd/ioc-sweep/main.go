@@ -1,6 +1,15 @@
 package main
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"log"
+	"os/signal"
+	"retlinx/secops/ioc-sweep/internal/targets"
+	"retlinx/secops/ioc-sweep/internal/targets/trellix/hx"
+	"syscall"
+	"time"
+)
 
 var (
 	version   = "dev"
@@ -28,5 +37,26 @@ Examples:
 }
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	targetReg, err := targets.NewRegistry(
+		hx.New(),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	started, err := targetReg.InitAll(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = targets.CloseAll(shutdownCtx, started)
+	}()
+
 	printUsage()
+
 }
