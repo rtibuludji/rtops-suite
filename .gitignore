@@ -1,3 +1,5 @@
 # Go build artifacts
 **/dist/
 **/.dist/
+
+**/.test/

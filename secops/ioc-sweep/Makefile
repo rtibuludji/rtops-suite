@@ -1,8 +1,9 @@
-APP_NAME := ioc-sweep
-DIST_DIR := .dist
-VERSION  := "v0.1.0"
-COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
-LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+APP_NAME  := ioc-sweep
+DIST_DIR  := .dist
+VERSION   := "v0.1.0"
+COMMIT    := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
+BUILDDATE := "$(shell date '+%Y-%m-%d')"
+LDFLAGS   := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.builddate=$(BUILDDATE)
 
 .PHONY: all linux windows clean
 
