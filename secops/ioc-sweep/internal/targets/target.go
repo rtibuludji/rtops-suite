@@ -2,15 +2,20 @@ package targets
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+
+	_ "modernc.org/sqlite"
 )
 
 type Target interface {
 	Name() string
-	Init(ctx context.Context) error
+	Init(ctx context.Context, db *sql.DB) error
 	Close(ctx context.Context) error
+
+	InsertIOC(ctx context.Context, tx *sql.Tx, iocID int64) error
 }
 
 type Registry struct {
@@ -39,12 +44,12 @@ func (r *Registry) Get(name string) (Target, bool) {
 	return m, ok
 }
 
-func (r *Registry) InitAll(ctx context.Context) ([]Target, error) {
+func (r *Registry) Init(ctx context.Context, db *sql.DB) ([]Target, error) {
 	started := make([]Target, 0, len(r.order))
 	for _, name := range r.order {
 		m := r.byKey[name]
-		if err := m.Init(ctx); err != nil {
-			if closeErr := CloseAll(ctx, started); closeErr != nil {
+		if err := m.Init(ctx, db); err != nil {
+			if closeErr := CloseAllTargets(ctx, started); closeErr != nil {
 				return nil, errors.Join(
 					fmt.Errorf("init %s: %w", name, err),
 					fmt.Errorf("rollback: %w", closeErr),
@@ -57,7 +62,17 @@ func (r *Registry) InitAll(ctx context.Context) ([]Target, error) {
 	return started, nil
 }
 
-func CloseAll(ctx context.Context, mods []Target) error {
+func (r *Registry) InsertIOC(ctx context.Context, tx *sql.Tx, iocID int64) error {
+	for _, name := range r.order {
+		m := r.byKey[name]
+		if err := m.InsertIOC(ctx, tx, iocID); err != nil {
+			return fmt.Errorf("insert ioc into %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func CloseAllTargets(ctx context.Context, mods []Target) error {
 	var errs []error
 
 	for _, m := range slices.Backward(mods) {

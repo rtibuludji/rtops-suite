@@ -2,55 +2,76 @@ package hx
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
-	"retlinx/secops/ioc-sweep/internal/store"
-	"retlinx/secops/ioc-sweep/internal/targets"
 	"sync"
+
+	_ "modernc.org/sqlite"
+
+	"retlinx/secops/ioc-sweep/internal/targets"
 )
 
 var _ targets.Target = (*Target)(nil)
 
 type Target struct {
-	store *store.Store
-	mu    sync.Mutex
-	init  bool
+	mu   sync.Mutex
+	init bool
 }
 
 const name = "trellix-hx"
 
 func New() *Target {
-	return &Target{store: nil}
+	return &Target{}
 }
 
-func (m *Target) Name() string {
+func (t *Target) Name() string {
 	return name
 }
 
-func (m *Target) Init(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (t *Target) Init(ctx context.Context, db *sql.DB) error {
+	schema := `
+		CREATE TABLE IF NOT EXISTS trellix_hx (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			ioc_id          INTEGER NOT NULL UNIQUE,
+			status          INTEGER NOT NULL DEFAULT 0, 
+			hits            INTEGER NOT NULL DEFAULT 0,
+			sweep_at        DATETIME DEFAULT NULL,
+			FOREIGN KEY(ioc_id) REFERENCES iocs(id) ON DELETE CASCADE
+		);
+	`
 
-	if m.init {
+	if t.init {
 		return nil
 	}
 
-	if m.store == nil {
-		return fmt.Errorf("Target %s: store is nil", m.Name())
+	if db == nil {
+		return fmt.Errorf("store is nil")
 	}
 
-	m.init = true
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+
+	t.init = true
 	return nil
 }
 
-func (m *Target) Close(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (t *Target) Close(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 
-	if !m.init {
+	if !t.init {
 		return nil
 	}
 
 	// Release module-specific resources here (workers, listeners, prepared stmts).
-	m.init = false
+	t.init = false
 	return nil
+}
+
+func (t *Target) InsertIOC(ctx context.Context, tx *sql.Tx, iocID int64) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO trellix_hx (ioc_id) VALUES (?)
+	`, iocID)
+	return err
 }
