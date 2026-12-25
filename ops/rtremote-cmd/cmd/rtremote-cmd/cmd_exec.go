@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"retlinx/ops/rtremote-cmd/internal/client"
-	"retlinx/ops/rtremote-cmd/internal/config"
 	"retlinx/ops/rtremote-cmd/internal/output"
 	"strconv"
 	"strings"
@@ -19,11 +18,7 @@ func runExec(credentialsPath string, args []string) {
 	fs := flag.NewFlagSet("exec", flag.ExitOnError)
 
 	// Target flags
-	target := fs.String("target", "", "single target IP or hostname")
-	useSSH := fs.Bool("ssh", false, "connect via SSH (required with -target)")
-	useWINRM := fs.Bool("winrm", false, "connect via WinRM (required with -target)")
-
-	targetFile := fs.String("targets", "", "CSV file of targets (ip,protocol)")
+	common := RegisterCommonFlags(fs)
 
 	scriptFile := fs.String("script", "", "path to script file to execute")
 	outputFile := fs.String("output", "output.csv", "path to CSV file for execution results")
@@ -35,18 +30,10 @@ func runExec(credentialsPath string, args []string) {
 
 	_ = fs.Parse(args)
 
-	if (*target == "") == (*targetFile == "") {
-		exitUsageError("specify either -target or -targets (cannot use both)")
-	}
-
-	if *targetFile != "" && (*useSSH || *useWINRM) {
-		exitUsageError("-ssh and -winrm cannot be used with -targets (protocol is read from the CSV)")
-	}
-
-	if *target != "" {
-		if *useSSH == *useWINRM {
-			exitUsageError("specify either -ssh or -winrm when using -target")
-		}
+	runtimeContext, err := common.ValidateAndInit()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v", err)
+		os.Exit(2)
 	}
 
 	if *scriptFile == "" {
@@ -65,33 +52,6 @@ func runExec(credentialsPath string, args []string) {
 	}
 	script := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 
-	// load server
-	var ssh = *useSSH
-	var winrm = *useWINRM
-	var targetServer []Target
-	if *targetFile != "" {
-		targetServer, ssh, winrm, err = loadServers(*targetFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: failed to load host from %s: %v\n", *targetFile, err)
-			os.Exit(2)
-		}
-	} else {
-		if ssh {
-			targetServer = append(targetServer, Target{Host: strings.TrimSpace(*target), Protocol: "ssh"})
-		} else if winrm {
-			targetServer = append(targetServer, Target{Host: strings.TrimSpace(*target), Protocol: "winrm"})
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: unknown protocol\n")
-			os.Exit(2)
-		}
-	}
-
-	credentials, err := config.ResolveCredentials(credentialsPath, ssh, winrm)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: failed to get credentials %v\n", err)
-		os.Exit(2)
-	}
-
 	csvOut, err := output.NewSafeCSVWriter(*outputFile)
 	if err != nil {
 		log.Fatalf("Failed to create output file: %v", err)
@@ -101,7 +61,7 @@ func runExec(credentialsPath string, args []string) {
 	sem := make(chan struct{}, 10)
 	var wg sync.WaitGroup
 
-	for _, t := range targetServer {
+	for _, t := range runtimeContext.Targets {
 		wg.Add(1)
 		go func(target Target) {
 			defer wg.Done()
@@ -117,18 +77,19 @@ func runExec(credentialsPath string, args []string) {
 			switch target.Protocol {
 			case "ssh":
 				runner, connErr = client.NewSSHScriptRunner(target.Host,
-					credentials.SSH.Port,
-					credentials.SSH.Username,
-					credentials.SSH.Password,
-					credentials.SSH.PrivateKey)
+					runtimeContext.Creds.SSH.Port,
+					runtimeContext.Creds.SSH.Username,
+					runtimeContext.Creds.SSH.Password,
+					runtimeContext.Creds.SSH.PrivateKey,
+					runtimeContext.Creds.SSH.Passphrase)
 			case "winrm":
 				runner, connErr = client.NewWinRMScriptRunner(target.Host,
-					credentials.WinRemote.Port,
-					credentials.WinRemote.Tls,
-					credentials.WinRemote.Insecure,
+					runtimeContext.Creds.WinRemote.Port,
+					runtimeContext.Creds.WinRemote.Tls,
+					runtimeContext.Creds.WinRemote.Insecure,
 					nil,
-					credentials.WinRemote.Username,
-					credentials.WinRemote.Password)
+					runtimeContext.Creds.WinRemote.Username,
+					runtimeContext.Creds.WinRemote.Password)
 			default:
 				_ = csvOut.WriteRow([]string{target.Host, target.Protocol, "-1", "", "unsupported Protocol"})
 				return

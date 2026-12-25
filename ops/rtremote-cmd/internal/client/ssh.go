@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -14,19 +15,29 @@ type SSHScriptRunner struct {
 	client *ssh.Client
 }
 
-func NewSSHScriptRunner(host string, port int, user, pass, keyPath string) (*SSHScriptRunner, error) {
+func NewSSHScriptRunner(host string, port int, user, pass, keyPath string, keyPassphrase string) (*SSHScriptRunner, error) {
 	var authMethods []ssh.AuthMethod
 	if keyPath != "" {
 		key, err := os.ReadFile(keyPath)
 		if err != nil {
 			return nil, err
 		}
+
 		signer, err := ssh.ParsePrivateKey(key)
 		if err != nil {
-			return nil, err
+			if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); !ok {
+				return nil, err
+			}
+
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(key, []byte(keyPassphrase))
+			if err != nil {
+				return nil, err
+			}
 		}
+
 		authMethods = append(authMethods, ssh.PublicKeys(signer))
 	}
+
 	if pass != "" {
 		authMethods = append(authMethods,
 			ssh.Password(pass),
