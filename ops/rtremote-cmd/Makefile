@@ -1,8 +1,9 @@
 APP_NAME := rtremote-cmd
 DIST_DIR := .dist
-VERSION  := "v0.1.0"
+VERSION  := v0.2.0
 COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
-LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+BUILD    := $(shell date +%Y%m%d%H%M%S%3N)
+LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.build=$(BUILD)
 
 .PHONY: all linux windows clean
 
