@@ -15,11 +15,11 @@ import (
 	"time"
 )
 
-func runExec(credentialsPath string, args []string) {
+func runExec(args []string) {
 	fs := flag.NewFlagSet("exec", flag.ExitOnError)
 
 	// Target flags
-	common := RegisterCommonFlags(fs)
+	commonFlags := RegisterCommonFlags(fs)
 
 	scriptFile := fs.String("script", "", "path to script file to execute")
 	outputFile := fs.String("output", "output.csv", "path to CSV file for execution results")
@@ -31,10 +31,9 @@ func runExec(credentialsPath string, args []string) {
 
 	_ = fs.Parse(args)
 
-	runtimeContext, err := common.ValidateAndInit()
+	runtimeContext, err := commonFlags.ValidateAndInit()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v", err)
-		os.Exit(2)
+		exitUsageError(fmt.Sprintf("%v", err))
 	}
 
 	if *scriptFile == "" {
@@ -52,6 +51,15 @@ func runExec(credentialsPath string, args []string) {
 		os.Exit(2)
 	}
 	script := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+
+	var caCert []byte = nil
+	if runtimeContext.Creds.WinRemote.CACert != "" {
+		caCert, err = os.ReadFile(runtimeContext.Creds.WinRemote.CACert)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to read ca cert %s: %v\n", runtimeContext.Creds.WinRemote.CACert, err)
+			os.Exit(2)
+		}
+	}
 
 	csvOut, err := output.NewSafeCSVWriter(*outputFile)
 	if err != nil {
@@ -84,11 +92,12 @@ func runExec(credentialsPath string, args []string) {
 					runtimeContext.Creds.SSH.PrivateKey,
 					runtimeContext.Creds.SSH.Passphrase)
 			case "winrm":
+
 				runner, connErr = client.NewWinRMScriptRunner(target.Host,
 					runtimeContext.Creds.WinRemote.Port,
 					runtimeContext.Creds.WinRemote.Tls,
 					runtimeContext.Creds.WinRemote.Insecure,
-					nil,
+					caCert,
 					runtimeContext.Creds.WinRemote.Username,
 					runtimeContext.Creds.WinRemote.Password)
 			default:

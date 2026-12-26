@@ -125,6 +125,14 @@ func promptMissingSSH(ssh *SSH) error {
 		}
 	}
 
+	if ssh.PrivateKey != "" && ssh.Passphrase == "" {
+		val, err := promptSecret("SSH Key Passphrase: ")
+		if err != nil {
+			return err
+		}
+		ssh.Passphrase = val
+	}
+
 	return nil
 }
 

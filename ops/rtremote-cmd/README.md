@@ -10,6 +10,7 @@ row per host to a CSV file.
 - SSH access to Linux hosts, or WinRM configured and reachable on Windows
   hosts.
 - Credentials for each protocol used.
+- Bash on Linux targets and PowerShell on Windows targets.
 
 ## Build
 
@@ -20,10 +21,10 @@ amd64 binaries:
 make
 ```
 
-The binaries are written to `dist/`:
+The binaries are written to `.dist/`:
 
-- `dist/rtremote-cmd-linux-amd64`
-- `dist/rtremote-cmd-windows-amd64.exe`
+- `.dist/rtremote-cmd-linux-amd64`
+- `.dist/rtremote-cmd-windows-amd64.exe`
 
 To build only one platform:
 
@@ -32,39 +33,60 @@ make linux
 make windows
 ```
 
-`make clean` removes the `dist/` directory. The build embeds the Git version
+`make clean` removes the `.dist/` directory. The build embeds the Git version
 and short commit hash when available. The Makefile requires Go and GNU Make.
 
 To build a native binary directly with Go instead:
 
 ```sh
-go build -o rtremote-cmd .
+go build -o rtremote-cmd ./cmd/rtremote-cmd
 ```
 
 ## Usage
 
-Choose either a single host or a CSV inventory. For one host, specify exactly
-one of `-ssh` or `-winrm`:
+The executable is organized into subcommands:
 
 ```sh
-./rtremote-cmd -server 192.0.2.10 -ssh \
-  -ssh-user admin -ssh-key ~/.ssh/id_ed25519 \
-  -script /opt/scripts/check -output results.csv
+rtremote-cmd exec [flags]
+rtremote-cmd version
 ```
 
-For an inventory, do not pass `-ssh` or `-winrm`; the protocol is selected per
+Use `-v` before the subcommand to enable debug logging:
+
+```sh
+rtremote-cmd -v exec [flags]
+rtremote-cmd -version
+```
+
+Choose either one target or a CSV inventory.
+
+### Single target
+
+Specify exactly one of `-ssh` or `-winrm`:
+
+```sh
+./rtremote-cmd exec -target 192.0.2.10 -ssh \
+  -script ./check.sh -output results.csv
+```
+
+```sh
+./rtremote-cmd exec -target 192.0.2.20 -winrm \
+  -script ./check.ps1 -output results.csv
+```
+
+### CSV inventory
+
+Do not pass `-ssh` or `-winrm` with `-targets`; the protocol is selected per
 row:
 
 ```sh
-./rtremote-cmd -servers servers.csv \
-  -ssh-user admin -ssh-key ~/.ssh/id_ed25519 \
-  -win-user 'CONTOSO\admin' -win-pass 'secret' \
-  -script /opt/scripts/check -output results.csv
+./rtremote-cmd exec -targets servers.csv \
+  -script ./check -output results.csv
 ```
 
-The inventory is a CSV with host/IP in the first column and operating system or
-protocol in the second. The first row may be a header whose first cell is
-`ip` or `host`.
+The inventory CSV has the host/IP in the first column and the protocol in the
+second. The optional first row may be a header whose first cell is `ip` or
+`host`.
 
 ```csv
 ip,os
@@ -72,32 +94,77 @@ ip,os
 192.0.2.20,windows
 ```
 
-Accepted protocol values are `linux` or `ssh` for SSH, and `windows` or
-`winrm` for WinRM. Values are case-insensitive and whitespace around cells is
-ignored. Rows with fewer than two columns are skipped.
+Accepted protocol values are `linux` or `ssh` for SSH, and `windows` or `winrm`
+for WinRM. Values are case-insensitive and surrounding whitespace is ignored.
+Rows with fewer than two columns are skipped.
 
 ## Flags
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-server` | - | A single host/IP address. Use with exactly one of `-ssh` or `-winrm`. |
-| `-servers` | - | Path to the host inventory CSV. Cannot be combined with `-server`, `-ssh`, or `-winrm`. |
-| `-ssh` | `false` | Use SSH for a single host. |
-| `-ssh-user` | `$SSH_USER` | SSH username. |
-| `-ssh-pass` | `$SSH_PASS` | SSH password. |
-| `-ssh-key` | `$SSH_PASS` | Path to an SSH private key. |
-| `-winrm` | `false` | Use WinRM for a single host. |
-| `-win-user` | `$WIN_USER` | WinRM username. |
-| `-win-pass` | `$WIN_PASS` | WinRM password. |
-| `-win-https` | `false` | Use HTTPS on port 5986 instead of HTTP on port 5985. |
-| `-script` | - | Remote script path/prefix; `.sh` or `.ps1` is appended. |
+| `-target` | - | A single host/IP address. Cannot be combined with `-targets`. |
+| `-targets` | - | Path to a host inventory CSV. Protocol is read from each row. |
+| `-ssh` | `false` | Use SSH for `-target`. Cannot be used with `-targets`. |
+| `-winrm` | `false` | Use WinRM for `-target`. Cannot be used with `-targets`. |
+| `-creds` | `credentials.json` | Path to a JSON credentials file. |
+| `-script` | - | Required path to the local script file to upload and execute. |
 | `-output` | `output.csv` | Path to the results CSV. |
-| `-concurrency` | `10` | Maximum number of hosts processed at once. |
-| `-timeout` | `60s` | Per-host script execution timeout (Go duration, such as `30s` or `2m`). |
 
-SSH uses port 22. SSH authentication can use a password, a private key, or
-both. WinRM requires a username and password. When using an inventory with
-both operating systems, provide credentials for both protocols.
+You must specify exactly one of `-target` or `-targets`. A single target must
+also specify exactly one protocol.
+
+## Credentials
+
+Credentials are loaded in this order:
+
+1. The JSON credentials file selected by `-creds`.
+2. The supported environment variables.
+3. Interactive terminal prompts for values still missing.
+
+Example `credentials.json`:
+
+```json
+{
+  "ssh": {
+    "username": "admin",
+    "private_key": "/home/admin/.ssh/id_ed25519",
+    "passphrase": "",
+    "port": 22
+  },
+  "winrm": {
+    "username": "CONTOSO\\admin",
+    "password": "secret",
+    "port": 5986,
+    "tls": true,
+    "insecure": true,
+    "ca_cert": ""
+  }
+}
+```
+
+Supported environment variables:
+
+| Variable | Credential |
+| --- | --- |
+| `RTREMOTE_CMD_SSH_USER` | SSH username |
+| `RTREMOTE_CMD_SSH_PASS` | SSH password |
+| `RTREMOTE_CMD_SSH_KEY` | SSH private-key path |
+| `RTREMOTE_CMD_SSH_PASSPHRASE` | SSH private-key passphrase |
+| `RTREMOTE_CMD_WINRM_USER` | WinRM username |
+| `RTREMOTE_CMD_WINRM_PASS` | WinRM password |
+
+Environment variables fill only values absent from the credentials JSON.
+Missing credentials are requested interactively when stdin is a terminal.
+Non-interactive execution requires all required credentials to be present in
+the JSON file or environment.
+
+The SSH port defaults to 22. WinRM defaults to port 5985 for HTTP and 5986
+for HTTPS. Set `winrm.insecure: true` to disable WinRM certificate
+verification, or set `winrm.ca_cert` to the path of a CA certificate. `insecure`
+and `ca_cert` cannot be used together.
+
+SSH host-key verification is disabled by the SSH client. WinRM HTTP and HTTPS
+settings are controlled by the JSON credentials.
 
 ## Results
 
@@ -109,13 +176,14 @@ The output CSV has no header row. Each host produces five fields:
 4. Standard output
 5. Standard error or error message
 
+Standard output and standard error are trimmed of surrounding whitespace.
+CSV quoting is handled automatically.
+
 ## Current implementation notes
 
-- The `-script` value has `.sh` or `.ps1` appended and is invoked on the remote
-  host. The tool does not upload or read a local script file, so the file must
-  already be available at that path on each target.
-- The default for `-ssh-key` currently reads from `SSH_PASS`, not `SSH_KEY`.
-  Pass `-ssh-key` explicitly to avoid relying on that default.
-- SSH host-key verification is disabled, and WinRM TLS certificate
-  verification is disabled by the current clients. Use only on networks and
-  hosts where this is acceptable.
+- `-script` is always a local file path. Its content is sent to SSH targets
+  through `bash -s` and to WinRM targets as a temporary PowerShell `.ps1`
+  file.
+- The remote PowerShell script is removed after execution.
+- A maximum of 10 hosts are processed concurrently.
+- Each host execution has a fixed 120-second context timeout.

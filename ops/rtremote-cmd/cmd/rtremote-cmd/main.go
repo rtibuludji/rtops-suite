@@ -17,7 +17,6 @@ var (
 
 func main() {
 	verbose := flag.Bool("v", false, "enable verbose debug output")
-	credentialJson := flag.String("credential", "credentials.json", "path to credentials.json")
 	showVersion := flag.Bool("version", false, "print version information")
 
 	flag.Usage = func() {
@@ -48,7 +47,7 @@ func main() {
 
 	switch cmd {
 	case "exec":
-		runExec(*credentialJson, args)
+		runExec(args)
 	case "version":
 		printBanner()
 	default:
