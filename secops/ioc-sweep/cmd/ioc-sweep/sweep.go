@@ -5,6 +5,6 @@ import (
 	"retlinx/secops/ioc-sweep/internal/targets"
 )
 
-func Sweep(ctx context.Context, targetRegistry *targets.Registry, args []string) error {
+func sweep(ctx context.Context, targetRegistry *targets.Registry, args []string) error {
 	return nil
 }

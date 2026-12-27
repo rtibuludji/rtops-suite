@@ -11,43 +11,39 @@ import (
 	"retlinx/secops/ioc-sweep/internal/targets"
 )
 
-func Load(ctx context.Context, targetRegistry *targets.Registry, args []string) error {
+func load(ctx context.Context, targetRegistry *targets.Registry, args []string) error {
 	fs := flag.NewFlagSet("load", flag.ExitOnError)
 
 	advID := fs.String("adv", "", "Advisory ID or reference name (required)")
 	filePath := fs.String("file", "", "Path to raw IoC text file (required)")
 	iocTypeStr := fs.String("type", "auto", "IOC type in file")
-	dbPath := fs.String("db", DefaultDBPath, "Path to SQLite database file")
+	dbPath := fs.String("db", defaultDBPath, "Path to SQLite database file")
 
 	fs.Parse(args)
 
 	if *advID == "" || *filePath == "" {
-		return fmt.Errorf("both --adv and --file and --type are required")
-		// fmt.Fprintln(os.Stderr, "Error: both --adv and --file and --type are required")
-		// fs.Usage()
-		// os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: both --adv and --file and --type are required")
+		fs.Usage()
+		os.Exit(2)
 	}
 
 	iocType, err := parser.ParseTypeFlag(*iocTypeStr)
 	if err != nil {
-		return fmt.Errorf("Failed --type value :%v", err)
-		// fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		// os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(2)
 	}
 
 	f, err := os.Open(*filePath)
 	if err != nil {
-		return fmt.Errorf("Failed to open IoC file: %v", err)
-		// fmt.Fprintf(os.Stderr, "Failed to open IoC file: %v\n", err)
-		// os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Failed to open IoC file: %v\n", err)
+		os.Exit(2)
 	}
 	defer f.Close()
 
 	res, err := parser.ParseReader(f, iocType)
 	if err != nil {
-		return fmt.Errorf("Failed to parse IoCs: %v", err)
-		// fmt.Fprintf(os.Stderr, "Failed to parse IoCs: %v\n", err)
-		// os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Failed to parse IoCs: %v\n", err)
+		os.Exit(2)
 	}
 
 	// Alert immediately if any lines failed validation or mismatched --type
@@ -61,17 +57,15 @@ func Load(ctx context.Context, targetRegistry *targets.Registry, args []string) 
 
 	db, err := store.Open(ctx, *dbPath, targetRegistry)
 	if err != nil {
-		return fmt.Errorf("Failed to open SQLite DB: %v", err)
-		// fmt.Fprintf(os.Stderr, "Failed to open SQLite DB: %v\n", err)
-		// os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Failed to open SQLite DB: %v\n", err)
+		os.Exit(2)
 	}
 	defer db.Close()
 
 	inserted, err := db.InsertIOCs(ctx, targetRegistry, *advID, res.Items)
 	if err != nil {
-		return fmt.Errorf("Failed to insert IoCs: %v", err)
-		// fmt.Fprintf(os.Stderr, "Failed to insert IoCs: %v\n", err)
-		// os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Failed to insert IoCs: %v\n", err)
+		os.Exit(2)
 	}
 
 	fmt.Printf("[%s] Loaded %d valid %s IoCs (%d newly added, %d already existed)\n\n",

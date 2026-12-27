@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"os/signal"
 	"retlinx/secops/ioc-sweep/internal/targets"
@@ -19,7 +18,7 @@ var (
 	author    = "rtibuludji"
 )
 
-const DefaultDBPath = "ioc-sweep.db"
+const defaultDBPath = "ioc-sweep.db"
 
 func printUsage() {
 	fmt.Printf("\nioc-sweep %s - Client Side Advisory IoC Sweeper (%s-%s by %s)", version, builddate, commit, author)
@@ -51,33 +50,21 @@ func main() {
 		qradar.New(),
 	)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Fprintf(os.Stderr, "Failed to register the targets: %v", err)
+		os.Exit(2)
 	}
 
 	switch os.Args[1] {
 	case "load":
-		err := Load(ctx, targetRegistry, os.Args[2:])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Load: %v\n", err)
-		}
+		load(ctx, targetRegistry, os.Args[2:])
+	case "sweep":
+		sweep(ctx, targetRegistry, os.Args[2:])
 	case "-h", "--help", "help":
 		printUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", os.Args[1])
 		printUsage()
-		os.Exit(1)
+		os.Exit(2)
 	}
-
-	// started, err := targetReg.InitAll(ctx)
-	// if err != nil {
-	// 	log.Fatal(err)
-	// }
-	// defer func() {
-	// 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	// 	defer cancel()
-	// 	_ = targets.CloseAll(shutdownCtx, started)
-	// }()
-
-	// printUsage()
 
 }
