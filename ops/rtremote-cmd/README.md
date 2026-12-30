@@ -1,5 +1,8 @@
 # rtremote-cmd
 
+Run one script across many Linux and Windows hosts and collect the results in
+a CSV file.
+
 `rtremote-cmd` is a Go command-line tool for running a script against one or
 more remote hosts over SSH (Linux) or WinRM (Windows). It writes one result
 row per host to a CSV file.
@@ -12,13 +15,23 @@ row per host to a CSV file.
 - Credentials for each protocol used.
 - Bash on Linux targets and PowerShell on Windows targets.
 
+## Download and verify
+
+Prebuilt Linux and Windows (amd64) binaries are on the
+[Releases page](https://github.com/rtibuludji/rtops-suite/releases/tag/rtremote-cmd%2Fv0.2.0).
+Verify a download with:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
 ## Build
 
 From this directory, use the Makefile to build both Linux and Windows
 amd64 binaries:
 
 ```sh
-make
+make all
 ```
 
 The binaries are written to `.dist/`:
@@ -33,8 +46,9 @@ make linux
 make windows
 ```
 
-`make clean` removes the `.dist/` directory. The build embeds the Git version
-and short commit hash when available. The Makefile requires Go and GNU Make.
+`make clean` removes the `.dist/` directory. The build embeds the version and
+the short Git commit hash when available. The Makefile requires Go and GNU
+Make.
 
 To build a native binary directly with Go instead:
 
@@ -55,7 +69,6 @@ Use `-v` before the subcommand to enable debug logging:
 
 ```sh
 rtremote-cmd -v exec [flags]
-rtremote-cmd -version
 ```
 
 Choose either one target or a CSV inventory.
@@ -121,7 +134,7 @@ Credentials are loaded in this order:
 2. The supported environment variables.
 3. Interactive terminal prompts for values still missing.
 
-Example `credentials.json`:
+Example `credentials.json` (placeholder values only):
 
 ```json
 {
@@ -133,11 +146,11 @@ Example `credentials.json`:
   },
   "winrm": {
     "username": "CONTOSO\\admin",
-    "password": "secret",
+    "password": "change-me",
     "port": 5986,
     "tls": true,
-    "insecure": true,
-    "ca_cert": ""
+    "insecure": false,
+    "ca_cert": "/path/to/ca.pem"
   }
 }
 ```
@@ -161,10 +174,8 @@ the JSON file or environment.
 The SSH port defaults to 22. WinRM defaults to port 5985 for HTTP and 5986
 for HTTPS. Set `winrm.insecure: true` to disable WinRM certificate
 verification, or set `winrm.ca_cert` to the path of a CA certificate. `insecure`
-and `ca_cert` cannot be used together.
-
-SSH host-key verification is disabled by the SSH client. WinRM HTTP and HTTPS
-settings are controlled by the JSON credentials.
+and `ca_cert` cannot be used together. WinRM HTTP and HTTPS settings are
+controlled by the JSON credentials.
 
 ## Results
 
@@ -179,7 +190,26 @@ The output CSV has no header row. Each host produces five fields:
 Standard output and standard error are trimmed of surrounding whitespace.
 CSV quoting is handled automatically.
 
-## Current implementation notes
+Example (illustrative):
+
+```csv
+192.0.2.10,ssh,0,"up 12 days",""
+192.0.2.20,winrm,-1,"","connection refused"
+```
+
+## Security considerations
+
+- **SSH host keys are not verified** in this version. Connections are open to
+  man-in-the-middle attacks, so use the tool only on trusted networks.
+- **Credentials:** prefer a key file or environment variables. If you use
+  `credentials.json`, restrict it with `chmod 600` and never commit it.
+- **WinRM certificates:** `winrm.insecure` disables certificate checks. Use
+  `ca_cert` where possible.
+- **Output:** the results CSV may contain sensitive command output. Store it
+  with restricted permissions and delete it when no longer needed.
+- Use this tool only on systems you are authorized to administer.
+
+## Implementation notes and limitations
 
 - `-script` is always a local file path. Its content is sent to SSH targets
   through `bash -s` and to WinRM targets as a temporary PowerShell `.ps1`
@@ -187,3 +217,9 @@ CSV quoting is handled automatically.
 - The remote PowerShell script is removed after execution.
 - A maximum of 10 hosts are processed concurrently.
 - Each host execution has a fixed 120-second context timeout.
+- There is no retry on failure and no privilege escalation; scripts run as the
+  authenticated user.
+
+## License
+
+MIT. See the [LICENSE](../../LICENSE) in the repository root.
