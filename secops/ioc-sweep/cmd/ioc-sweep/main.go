@@ -59,6 +59,8 @@ func main() {
 		load(ctx, targetRegistry, os.Args[2:])
 	case "sweep":
 		sweep(ctx, targetRegistry, os.Args[2:])
+	case "status":
+		status(ctx, targetRegistry, os.Args[2:])
 	case "-h", "--help", "help":
 		printUsage()
 	default:
